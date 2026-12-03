@@ -28,7 +28,7 @@ export const site = {
     "Senior software engineer building cross-platform consumer products with React Native, Node, and Django. Writing about engineering, teams, and building things that scale.",
   links: {
     github: "https://github.com/sajusman",
-    linkedin: "https://linkedin.com/in/usman-sajjad",
+    linkedin: "https://linkedin.com/in/usman-sajjad21",
     email: "mailto:usmansajjad21@gmail.com",
   },
 } as const;
