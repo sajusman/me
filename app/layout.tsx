@@ -24,7 +24,7 @@ const geistMono = Geist_Mono({
 });
 
 const ogDescription =
-  "Building cross-platform consumer products. Writing about engineering, teams, and scale.";
+  "Cross-platform products, design systems, and production AI workflows across web, mobile, and extensions.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(site.url),
@@ -35,12 +35,20 @@ export const metadata: Metadata = {
   description: site.description,
   keywords: [
     site.name,
-    "Software Engineer",
+    "Senior Software Engineer",
+    "Frontend Architecture",
+    "Design Systems",
+    "React",
     "React Native",
+    "Expo",
     "Next.js",
     "TypeScript",
-    "Node.js",
+    "Python",
+    "FastAPI",
     "Django",
+    "Kotlin",
+    "Agentic AI",
+    "LLM Evals",
   ],
   authors: [{ name: site.name, url: site.url }],
   creator: site.name,
@@ -48,7 +56,7 @@ export const metadata: Metadata = {
     canonical: "/",
     types: {
       "application/rss+xml": [
-        { url: "/feed.xml", title: `${site.name} — Writing` },
+        { url: "/feed.xml", title: `${site.name} · Writing` },
       ],
     },
   },
@@ -78,7 +86,7 @@ export default function RootLayout({
       suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="flex min-h-full flex-col bg-background">
+      <body className="flex min-h-full flex-col bg-background selection:bg-foreground selection:text-background">
         <ThemeProvider
           attribute="class"
           defaultTheme="system"

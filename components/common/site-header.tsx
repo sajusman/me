@@ -1,43 +1,27 @@
 import Link from "next/link";
 
-import { navItems, site } from "@/lib/site";
+import { site } from "@/lib/site";
 import { ThemeToggle } from "@/components/common/theme-toggle";
+import { HeaderNav } from "@/components/common/header-nav";
 import { Button } from "@/components/ui/button";
 import { GithubIcon, LinkedinIcon } from "@/components/common/brand-icons";
 import { MobileNav } from "@/components/common/mobile-nav";
 
 export function SiteHeader() {
-  const initials = site.name
-    .split(" ")
-    .map((n) => n[0])
-    .join("");
-
   return (
     <header className="sticky top-0 z-50 w-full border-b border-border/60 bg-background/80 backdrop-blur-md">
       <div className="mx-auto flex h-14 max-w-4xl items-center justify-between px-4 sm:px-6">
         <Link
           href="/"
-          className="flex items-center gap-2 font-semibold tracking-tight"
+          className="group flex items-center gap-2.5 font-semibold tracking-tight"
         >
-          <span className="flex size-7 items-center justify-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
-            {initials}
+          <span className="flex size-7 items-center justify-center rounded-md border border-border/80 bg-primary font-mono text-[11px] font-bold tracking-wider text-primary-foreground transition-transform duration-150 group-hover:scale-[1.03]">
+            {site.initials}
           </span>
-          <span className="hidden sm:inline">{site.name}</span>
+          <span className="hidden text-sm sm:inline">{site.name}</span>
         </Link>
 
-        <nav className="hidden items-center gap-1 md:flex">
-          {navItems.map((item) => (
-            <Button
-              key={item.href}
-              variant="ghost"
-              size="sm"
-              nativeButton={false}
-              render={<Link href={item.href} />}
-            >
-              {item.label}
-            </Button>
-          ))}
-        </nav>
+        <HeaderNav />
 
         <div className="flex items-center gap-1">
           <Button

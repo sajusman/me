@@ -95,3 +95,24 @@ model CommentLog {
   @@index([postSlug, createdAt])
   @@map("comment_logs")
 }
+
+/// Aggregate view count for each blog post (keyed by MDX slug).
+model PostView {
+  slug      String   @id
+  views     Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@map("post_views")
+}
+
+/// Deduplicates views per anonymous session so refreshes do not inflate counts.
+model PostViewSession {
+  id        String   @id @default(uuid())
+  sessionId String
+  slug      String
+  viewedAt  DateTime @default(now())
+
+  @@unique([sessionId, slug])
+  @@index([slug])
+  @@map("post_view_sessions")
+}

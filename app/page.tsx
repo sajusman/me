@@ -2,14 +2,16 @@ import type { Person, WithContext } from "schema-dts";
 
 import { getAllPosts } from "@/lib/posts";
 import { site, skills } from "@/lib/site";
+import { getAllPostViews } from "@/server/views/views";
 import { Hero } from "@/components/features/home/hero";
 import { SkillsSection } from "@/components/features/home/skills-section";
 import { ExperienceSection } from "@/components/features/home/experience-section";
 import { ProjectsSection } from "@/components/features/home/projects-section";
 import { WritingPreview } from "@/components/features/home/writing-preview";
 
-export default function Home() {
+export default async function Home() {
   const posts = getAllPosts().slice(0, 3);
+  const viewsBySlug = await getAllPostViews(posts.map((post) => post.slug));
 
   const knowsAbout = skills.flatMap((group) => group.items);
 
@@ -19,7 +21,6 @@ export default function Home() {
     "@id": `${site.url}/#person`,
     name: site.name,
     jobTitle: site.role,
-    description: site.summary,
     url: site.url,
     image: new URL("/opengraph-image", site.url).toString(),
     email: site.email,
@@ -42,7 +43,7 @@ export default function Home() {
       <SkillsSection />
       <ExperienceSection />
       <ProjectsSection />
-      <WritingPreview posts={posts} />
+      <WritingPreview posts={posts} viewsBySlug={viewsBySlug} />
     </div>
   );
 }

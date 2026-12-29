@@ -7,8 +7,8 @@ export const contentType = OG_CONTENT_TYPE;
 
 export default function Image() {
   return renderOgImage({
-    eyebrow: "Portfolio & Writing",
-    title: "Building cross-platform products that scale.",
+    eyebrow: "Portfolio · Design System · Writing",
+    title: "Cross-platform products, design systems, and production AI.",
     meta: site.domain,
   });
 }
