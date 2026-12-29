@@ -1,0 +1,168 @@
+export const metadata = {
+  title: "Solving the interactive shape grid problem in React",
+  description:
+    "Starting from a basic O(N^2) 2D array solution, asking how to drop lookup cost without losing click order, and refactoring to an O(1) Set with clean timer teardown.",
+  date: "2026-12-22",
+  tags: ["React", "State Management", "Data Structures"],
+};
+
+The interactive shape grid is one of those deceptively small frontend problems that tests state modeling, complexity, and async cleanup all in one place.
+
+Here is the spec:
+
+1. You are given a 2D binary matrix where `1` means a clickable cell and `0` means empty space.
+2. Clicking an active cell highlights it and remembers the exact order in which cells were clicked.
+3. Once every active cell in the matrix is selected, the grid automatically deselects them one by one in FIFO order (the first clicked cell turns off first) on a short interval.
+4. While the grid is unwinding, user clicks are ignored.
+
+## Starting with the basic O(N^2) 2D array approach
+
+When you first sit down with this problem, the most natural instinct is to store the clicked cells as an array of `[row, col]` pairs (or keep a 2D array and scan it) so the click sequence is preserved:
+
+```tsx
+const SHAPE_MATRIX = [
+  [0, 1, 1, 1, 1, 0],
+  [1, 1, 0, 1, 0, 1],
+  [0, 0, 1, 0, 0, 1],
+];
+
+type Coord = [number, number];
+
+const [selected, setSelected] = useState<Coord[]>([]);
+
+const isSelected = (row: number, col: number) =>
+  selected.some(([r, c]) => r === row && c === col);
+
+const handleSelect = (row: number, col: number) => {
+  if (isUnwinding) return;
+  if (isSelected(row, col)) return;
+  setSelected((prev) => [...prev, [row, col]]);
+};
+```
+
+This works for a 3x6 toy grid. Now look at what happens on every single render and every click when there are `N` active cells in the matrix:
+
+- During render, you iterate over all `N` cells in the 2D matrix.
+- For _each_ cell, `isSelected(row, col)` linearly scans the `selected` array with `.some(...)`, which is `O(N)`.
+- Total render work becomes **`O(N^2)`** on every single click and every tick of the unwind animation.
+- Checking duplicates inside `handleSelect` is another `O(N)` scan, and removing an element by coordinate is `O(N)` too.
+
+If you tried a `boolean[][]` 2D array instead, lookup drops to `O(1)`, **but you lose the click order** needed for FIFO deselection. You would then have to maintain _both_ a 2D boolean grid and a separate history queue and keep them in sync on every update.
+
+## How do we optimize lookup to O(1) without losing order?
+
+This is the pivot question that makes the solution click:
+
+> _Is there a single built-in structure that gives `O(1)` membership lookup, rejects duplicates automatically, and still preserves exact insertion order?_
+
+JavaScript's `Set` checks all three boxes:
+
+- `selected.has(key)` is **`O(1)`**, bringing the entire grid render back down from `O(N^2)` to **`O(N)`**.
+- Adding an existing key is a no-op, so duplicates cannot slip in.
+- Iterating a `Set` (or calling `Array.from(selected)`) is guaranteed by the JS spec to yield entries in exact insertion order, which gives you the FIFO unwind queue for free.
+
+Represent each coordinate with a lightweight string key (`` `${row}:${col}` ``) and count the active cells once outside the component:
+
+```ts
+const SHAPE_MATRIX: readonly (readonly (0 | 1)[])[] = [
+  [0, 1, 1, 1, 1, 0],
+  [1, 1, 0, 1, 0, 1],
+  [0, 0, 1, 0, 0, 1],
+];
+
+function countActiveCells(matrix: readonly (readonly (0 | 1)[])[]): number {
+  let count = 0;
+  for (const row of matrix) {
+    for (const cell of row) {
+      if (cell === 1) count += 1;
+    }
+  }
+  return count;
+}
+
+function toCellKey(row: number, col: number): string {
+  return `${row}:${col}`;
+}
+
+const TOTAL_ACTIVE_CELLS = countActiveCells(SHAPE_MATRIX);
+```
+
+## Updating the Set immutably
+
+One classic React gotcha with `Set` is mutating `prev` in place (`prev.add(key)`). React checks state changes with `Object.is`, so returning the same `Set` reference skips the re-render, and mutating `prev` before cloning breaks StrictMode's double-invocation checks.
+
+Always guard first, then clone into a new `Set`:
+
+```ts
+const handleSelect = (row: number, col: number) => {
+  if (isUnwinding) return;
+  const key = toCellKey(row, col);
+
+  setSelected((prev) => {
+    if (prev.has(key)) return prev;
+    const next = new Set(prev);
+    next.add(key);
+    return next;
+  });
+};
+```
+
+Returning `prev` unchanged when `prev.has(key)` is true lets React bail out with zero wasted renders and keeps the original click order intact.
+
+## Unwinding cleanly without leaking timers
+
+When `selected.size` reaches `TOTAL_ACTIVE_CELLS`, snapshot the `Set` once into an array and chain `setTimeout` through a ref so every pending tick can be cancelled cleanly on Reset or unmount:
+
+```tsx
+const [selected, setSelected] = useState<Set<string>>(() => new Set());
+const [isUnwinding, setIsUnwinding] = useState(false);
+const timerRef = useRef<number | null>(null);
+
+const clearPendingTimer = () => {
+  if (timerRef.current !== null) {
+    window.clearTimeout(timerRef.current);
+    timerRef.current = null;
+  }
+};
+
+useEffect(() => {
+  if (selected.size !== TOTAL_ACTIVE_CELLS || isUnwinding) return;
+
+  setIsUnwinding(true);
+  const queue = Array.from(selected);
+  let step = 0;
+
+  const dequeueNext = () => {
+    if (step >= queue.length) {
+      setIsUnwinding(false);
+      timerRef.current = null;
+      return;
+    }
+
+    const keyToRemove = queue[step];
+    step += 1;
+
+    setSelected((prev) => {
+      const next = new Set(prev);
+      next.delete(keyToRemove);
+      return next;
+    });
+
+    timerRef.current = window.setTimeout(dequeueNext, DESELECT_INTERVAL_MS);
+  };
+
+  timerRef.current = window.setTimeout(dequeueNext, DESELECT_INTERVAL_MS);
+}, [selected, isUnwinding]);
+
+useEffect(() => clearPendingTimer, []);
+```
+
+## Accessibility and quick variations
+
+A few small details finish it off cleanly:
+
+- Render active cells as `<button type="button">` with `aria-pressed={active}` and `disabled={isUnwinding}` instead of clickable `<div>` elements so keyboard navigation works out of the box.
+- **Want LIFO (reverse order) instead of FIFO?** Change one line to `const queue = Array.from(selected).reverse()`.
+- **Want to allow deselecting before the grid is full?** Toggle `next.delete(key)` inside `handleSelect` when `prev.has(key)` is true.
+
+You can run and inspect the full component in [src/problems/interactive-shape-grid/InteractiveShapeGrid.tsx](https://github.com/sajusman/react_problems/blob/main/src/problems/interactive-shape-grid/InteractiveShapeGrid.tsx) inside [sajusman/react_problems](https://github.com/sajusman/react_problems).

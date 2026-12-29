@@ -1,0 +1,62 @@
+export const metadata = {
+  title: "Building useMemo without using useMemo",
+  description:
+    "How React caches derived values across renders, why a nullable ref slot matters for falsy return values, and how to build useMemo from scratch with useRef and Object.is.",
+  date: "2026-12-29",
+  tags: ["React", "React Basics", "Hooks"],
+};
+
+Every render in React re-executes your component function from top to bottom. Any calculation inside the body runs again, and any derived object or array gets a brand-new reference in memory.
+
+`useMemo` solves two concrete problems:
+
+1. Avoiding repeated expensive synchronous calculations (filtering large lists, building indexes, formatting datasets) when unrelated state updates trigger a re-render.
+2. Keeping referential stability on derived objects and arrays so downstream `React.memo` components or `useEffect` dependencies do not treat an unchanged value as brand new.
+
+## Implementing useMemo with useRef
+
+To build `useMemo` without importing it from React, we need two things:
+
+- A `useRef` slot that survives across renders and holds `{ deps, value }`.
+- Shallow dependency comparison with `Object.is` via `depsEqual` (covered in [Building useEffect without using useEffect](/blog/building-useeffect-without-useeffect)).
+
+```ts
+import { useRef, type DependencyList } from "react";
+import { depsEqual } from "./depsEqual";
+
+export function useMemo<T>(factory: () => T, deps: DependencyList): T {
+  const slot = useRef<{ deps: DependencyList; value: T } | null>(null);
+
+  if (slot.current === null || !depsEqual(slot.current.deps, deps)) {
+    slot.current = {
+      deps: [...deps],
+      value: factory(),
+    };
+  }
+
+  return slot.current.value;
+}
+```
+
+## Small details that matter
+
+Even in a 10-line hook, three small choices prevent real bugs:
+
+1. **Checking `slot.current === null` instead of `!cachedValue`:** A `factory()` can legitimately return `0`, `""`, `false`, `null`, or `undefined`. Wrapping the result inside a `{ deps, value }` box and checking whether the *slot* itself is `null` ensures falsy return values stay cached instead of recomputing on every render.
+2. **Cloning `[...deps]` before saving:** If a caller mutates the array they passed in, storing a shallow copy keeps the previous snapshot intact so `depsEqual` still catches real changes.
+3. **Synchronous execution during render:** Unlike `useEffect`, `useMemo` runs *during* render because JSX immediately needs the returned value. That also means `factory` must stay pure (no DOM mutations, no network requests, no `setState`).
+
+## Comparing useMemo and useCallback
+
+If you put this side by side with [Building useCallback without using useCallback](/blog/building-usecallback-without-usecallback), both hooks use the exact same `useRef` + `Object.is` pattern:
+
+- `useMemo(factory, deps)` calls `factory()` on a cache miss and stores the returned value.
+- `useCallback(fn, deps)` skips calling `fn` and stores the function reference itself.
+
+## Practical trade-offs
+
+Memoization is never free. Every `useMemo` call allocates a closure for `factory`, creates a dependency array, holds the previous value in memory, and runs `depsEqual` on each render.
+
+If the work is trivial arithmetic or a small array map that is not passed into a memoized child or effect dependency, plain inline code is simpler and often faster. Save `useMemo` for genuinely expensive derivations or places where referential equality prevents cascading re-renders.
+
+You can inspect the full implementation in [src/react-internals/hooks/useMemo.ts](https://github.com/sajusman/react_problems/blob/main/src/react-internals/hooks/useMemo.ts) and test it interactively in [CustomHooksDemo.tsx](https://github.com/sajusman/react_problems/blob/main/src/react-internals/CustomHooksDemo.tsx) inside [sajusman/react_problems](https://github.com/sajusman/react_problems).

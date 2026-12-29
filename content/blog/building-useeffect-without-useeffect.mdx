@@ -1,0 +1,146 @@
+export const metadata = {
+  title: "Building useEffect without using useEffect",
+  description:
+    "Rebuilding React's useEffect from scratch using only useRef, Object.is dependency checks, and post-paint scheduling, plus the two Fiber-level limits userland code cannot replicate.",
+  date: "2026-12-29",
+  tags: ["React", "React Basics", "Hooks"],
+};
+
+It is easy to call `useEffect` every day without thinking about what React actually does behind it. Trying to build `useEffect` from scratch using only `useRef` forces you to confront every detail that makes an effect work:
+
+1. Keeping state across renders without triggering extra renders.
+2. Comparing dependency arrays the exact way React compares them.
+3. Running effects *after* browser paint instead of synchronously during render.
+4. Running the previous cleanup right before the next effect fires.
+
+## Step 1: Comparing dependencies with Object.is
+
+Before scheduling anything, `useEffect` has to answer one question on every render: *did any dependency change since the last run?*
+
+React uses `Object.is` instead of `===` because `Object.is` gets two subtle JavaScript cases right:
+
+- `Object.is(NaN, NaN)` is `true` (with `===`, a `NaN` value in your dependency array would re-run the effect on every render).
+- `Object.is(+0, -0)` is `false`.
+
+```ts
+import type { DependencyList } from "react";
+
+export function depsEqual(
+  prevDeps: DependencyList | undefined,
+  nextDeps: DependencyList | undefined,
+): boolean {
+  if (!prevDeps || !nextDeps || prevDeps.length !== nextDeps.length) {
+    return false;
+  }
+  for (let i = 0; i < prevDeps.length; i++) {
+    if (!Object.is(prevDeps[i], nextDeps[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+```
+
+Notice we return `false` whenever either list is `undefined`. That keeps omitted dependencies honest: calling `useEffect(fn)` with no second argument means "run after every render," never "treat `undefined === undefined` as unchanged."
+
+## Step 2: Designing the effect slot in useRef
+
+`useRef` gives us a persistent mutable box tied to the component instance. Inside that box, we need to remember five things:
+
+- `deps`: a shallow copy of the dependencies from the last scheduled run.
+- `mounted`: whether the effect has run at least once.
+- `cleanup`: the cleanup function returned by the previous run (if any).
+- `effect`: the latest callback closure passed on the current render.
+- `pending`: whether a flush is already queued, so rapid back-to-back renders coalesce instead of running twice.
+
+```ts
+import { useRef, type DependencyList, type EffectCallback } from "react";
+import { depsEqual } from "./depsEqual";
+
+type EffectSlot = {
+  deps: DependencyList | undefined;
+  mounted: boolean;
+  cleanup: ReturnType<EffectCallback> | void;
+  effect: EffectCallback;
+  pending: boolean;
+};
+```
+
+## Step 3: Timing and post-paint scheduling
+
+You cannot simply invoke `effect()` synchronously inside the component body. Render must stay pure: calling `setState`, touching the DOM, or kicking off subscriptions mid-render breaks React's rendering rules and blocks the browser from painting the current frame.
+
+Real `useEffect` is a *passive* effect. React commits the DOM, lets the browser paint, and then flushes cleanups followed by new effects.
+
+In userland, `window.requestAnimationFrame(() => window.setTimeout(flush, 0))` approximates that lifecycle cleanly:
+
+- `requestAnimationFrame` waits until right before the browser paints the committed frame.
+- `setTimeout(flush, 0)` inside it pushes `flush` into the macrotask immediately *after* paint completes.
+- In non-DOM environments (like tests or SSR checks), we fall back to `queueMicrotask(flush)`.
+
+Putting the pieces together gives the complete custom `useEffect`:
+
+```ts
+export function useEffect(
+  effect: EffectCallback,
+  deps?: DependencyList,
+): void {
+  const slot = useRef<EffectSlot | null>(null);
+
+  if (slot.current === null) {
+    slot.current = {
+      deps: undefined,
+      mounted: false,
+      cleanup: undefined,
+      effect,
+      pending: false,
+    };
+  }
+
+  const state = slot.current;
+  state.effect = effect;
+
+  const shouldRun =
+    !state.mounted || deps === undefined || !depsEqual(state.deps, deps);
+
+  if (!shouldRun || state.pending) return;
+
+  state.deps = deps ? [...deps] : undefined;
+  state.pending = true;
+
+  const flush = () => {
+    state.pending = false;
+    if (typeof state.cleanup === "function") {
+      state.cleanup();
+    }
+    state.cleanup = state.effect();
+    state.mounted = true;
+  };
+
+  if (
+    typeof window !== "undefined" &&
+    typeof window.requestAnimationFrame === "function"
+  ) {
+    window.requestAnimationFrame(() => window.setTimeout(flush, 0));
+  } else {
+    queueMicrotask(flush);
+  }
+}
+```
+
+Check all three dependency cases against React's behavior:
+
+1. **`useEffect(fn)` (omitted deps):** `deps === undefined` is always true, so it flushes cleanup and runs `fn` after every render.
+2. **`useEffect(fn, [])` (empty deps):** Runs once on mount because `!state.mounted` is true. Every later render hits `depsEqual([], []) === true` and bails out.
+3. **`useEffect(fn, [count])` (tracked deps):** Unrelated state updates skip the effect completely. Changing `count` runs the previous cleanup first, then runs the new effect with the latest closure.
+
+Also notice `state.deps = deps ? [...deps] : undefined`. Copying the array prevents external mutation from silently breaking future comparisons.
+
+## What a useRef-only useEffect still cannot do
+
+Understanding where this stops working is just as important as writing it:
+
+- **Automatic unmount cleanup:** Pure `useRef` has no lifecycle hook that fires when React removes a component from the tree. Real `useEffect` attaches effect nodes directly onto the component's Fiber so React's reconciler can flush every cleanup during unmount.
+- **Discarded concurrent renders:** In React 18+, a render can start, get interrupted by higher-priority work, and be thrown away before commit. Mutating `slot.current` during render is not concurrent-safe because an aborted render still leaves mutated ref state behind. React avoids this by staging hook updates on a work-in-progress Fiber and only publishing them in the commit phase.
+
+You can inspect this hook in [src/react-internals/hooks/useEffect.ts](https://github.com/sajusman/react_problems/blob/main/src/react-internals/hooks/useEffect.ts) and try the interactive execution log in [CustomHooksDemo.tsx](https://github.com/sajusman/react_problems/blob/main/src/react-internals/CustomHooksDemo.tsx) inside [sajusman/react_problems](https://github.com/sajusman/react_problems). Next up in this series: [Building useCallback without using useCallback](/blog/building-usecallback-without-usecallback).

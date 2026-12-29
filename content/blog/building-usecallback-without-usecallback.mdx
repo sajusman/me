@@ -1,0 +1,98 @@
+export const metadata = {
+  title: "Building useCallback without using useCallback",
+  description:
+    "How referential equality breaks memoized children and effects in React, and how to build useCallback from scratch using only useRef and Object.is.",
+  date: "2026-12-29",
+  tags: ["React", "React Basics", "Hooks"],
+};
+
+In JavaScript, two functions with the exact same body are still different values in memory:
+
+```ts
+const a = () => 1;
+const b = () => 1;
+
+Object.is(a, b); // false
+```
+
+Every time a React component re-renders, every inline function inside it is recreated with a new reference. Most of the time that is completely fine. It starts to matter in two specific places:
+
+1. You pass a callback into a child wrapped in `React.memo`. A fresh function reference makes shallow prop comparison fail, so the child re-renders anyway.
+2. You pass a callback into a `useEffect` dependency array. A new reference triggers cleanup and re-runs the effect on every render.
+
+`useCallback` solves this by keeping the *previous* function reference alive until one of its dependencies actually changes.
+
+## Implementing useCallback with useRef
+
+To build `useCallback` without importing it from React, we only need two pieces:
+
+- A `useRef` slot holding the last `{ deps, fn }` pair across renders.
+- The same `Object.is` shallow dependency comparison (`depsEqual`) used in [Building useEffect without using useEffect](/blog/building-useeffect-without-useeffect).
+
+```ts
+import { useRef, type DependencyList } from "react";
+import { depsEqual } from "./depsEqual";
+
+export function useCallback<T extends (...args: never[]) => unknown>(
+  fn: T,
+  deps: DependencyList,
+): T {
+  const slot = useRef<{ deps: DependencyList; fn: T } | null>(null);
+
+  if (slot.current === null || !depsEqual(slot.current.deps, deps)) {
+    slot.current = {
+      deps: [...deps],
+      fn,
+    };
+  }
+
+  return slot.current.fn;
+}
+```
+
+Trace what happens across three renders:
+
+1. **First render:** `slot.current` is `null`, so we store `[...deps]` and `fn`, then return `slot.current.fn`.
+2. **Unrelated re-render:** The component creates a brand-new inline `fn` and passes it in, but `depsEqual(slot.current.deps, deps)` returns `true`. We ignore the newly created `fn` and return the *cached* `slot.current.fn`. Referential equality (`prevHandler === nextHandler`) stays `true`.
+3. **Dependency changes:** `depsEqual` returns `false`, so `slot.current` swaps to the new `fn` closure and updated dependency snapshot.
+
+Copying `[...deps]` guarantees that mutating the dependency array outside the hook cannot corrupt the next comparison.
+
+## Why stale closures happen
+
+Seeing the `useRef` slot makes stale closures immediately obvious instead of mysterious.
+
+Suppose you write:
+
+```ts
+const handleClick = useCallback(() => {
+  setCount(count + 1);
+}, []);
+```
+
+Because `deps` is `[]`, `slot.current.fn` is captured once on mount when `count` was `0`, and `depsEqual([], [])` returns `true` on every later render. Calling `handleClick` five times still invokes that original closure where `count` is frozen at `0`.
+
+Either include `count` in `deps` so `slot.current.fn` refreshes when `count` changes, or switch to a functional state update so the callback does not need to close over `count` at all:
+
+```ts
+const increment = useCallback(() => {
+  setCount((prev) => prev + 1);
+}, []);
+```
+
+## How this connects to useMemo
+
+If you look closely at the `useRef` slot above, `useCallback` and `useMemo` are almost the same hook:
+
+- `useCallback(fn, deps)` stores `fn` directly without invoking it.
+- `useMemo(factory, deps)` invokes `factory()` and stores the return value.
+
+That is why `useCallback(fn, deps)` is equivalent to `useMemo(() => fn, deps)`. Writing it directly with `useRef` makes the mechanics transparent: there is no magic, just a cached reference guarded by `Object.is`.
+
+## When not to use it
+
+Writing `useCallback` from scratch also clarifies its cost. Notice that on every render, JavaScript *still* allocates the new inline function passed as `fn`, plus a new dependency array, and loops through `depsEqual`.
+
+Wrapping every handler in `useCallback` by default adds noise without making your app faster. Reach for it when referential stability actually does work: memoized child trees (`React.memo`), effect dependencies, or stable callbacks returned from reusable custom hooks.
+
+You can browse the standalone hook in [src/react-internals/hooks/useCallback.ts](https://github.com/sajusman/react_problems/blob/main/src/react-internals/hooks/useCallback.ts) inside [sajusman/react_problems](https://github.com/sajusman/react_problems). You can also read the companion post: [Building useMemo without using useMemo](/blog/building-usememo-without-usememo).
